@@ -1,0 +1,33 @@
+{
+  "som": {
+    "pinout": "som-pinout.json",
+    "connectors": {"J1": "J1", "J2": "J2", "J3": "J3", "J4": "J4"},
+    "rails": {
+      "VCCIO5": {
+        "volts": 1.8,
+        "min_volts": 1.8,
+        "max_volts": 3.3,
+        "basis": "som_default",
+        "control_pin": "J3.80",
+        "flags": ["selectable"],
+        "note": "NC -> 1.8 V, H -> 3.3 V; verify against the SOM manual"
+      },
+      "VCCIO_SD_S0": {
+        "volts": 3.3,
+        "min_volts": 1.8,
+        "max_volts": 3.3,
+        "basis": "som_config",
+        "flags": ["selectable"],
+        "note": "auto 1.8/3.3; a 3.3 V CAN transceiver requires 3.3 V"
+      }
+    }
+  },
+  "rails": {
+    "VCC_1V8_S0": {"volts": 1.8, "source": "D1"},
+    "VCC_1V8_S3": {"volts": 1.8, "source": "J4.1/3", "max_ma": 500},
+    "VCC_3V3_S3": {"volts": 3.3, "source": "J4.2/4", "max_ma": 800}
+  },
+  "budget": {
+    "U5": {"net": "VDDIO", "i_typ_ma": 50, "i_max_ma": 80}
+  }
+}

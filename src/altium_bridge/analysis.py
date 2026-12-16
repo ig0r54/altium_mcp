@@ -16,10 +16,10 @@ Checks implemented:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
 from typing import Any
 
 from . import params as P
+from .findings import Finding
 
 # --------------------------------------------------------------------------- #
 # shared helpers
@@ -63,26 +63,6 @@ def _ac_dc_max_vac(component: dict[str, Any]) -> float | None:
 # --------------------------------------------------------------------------- #
 # check: nominals
 # --------------------------------------------------------------------------- #
-
-@dataclass
-class Finding:
-    severity: str  # "error" | "warning" | "info"
-    check: str
-    designator: str | None
-    message: str
-    evidence: dict[str, Any] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, Any]:
-        out: dict[str, Any] = {
-            "severity": self.severity,
-            "check": self.check,
-            "designator": self.designator,
-            "message": self.message,
-        }
-        if self.evidence:
-            out["evidence"] = self.evidence
-        return out
-
 
 def _pn_match(value_tokens: list[str], part_numbers: list[str]) -> bool:
     haystack = " ".join(part_numbers).upper().replace(" ", "")

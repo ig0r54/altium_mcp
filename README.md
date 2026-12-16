@@ -17,6 +17,9 @@
 - Чтение проекта, схемы и печатной платы без Altium.
 - Netlist, BOM, компоненты, классы цепей, правила проектирования и заметки.
 - Проверки номиналов, напряжений, неподключённых выводов и зазоров.
+- Метаданные цепей: напряжение, provenance, домен, источник/нагрузки.
+- Проверки доменов SOM, `VCCIO`-select, DNP-обратного питания, island-цепей
+  и соответствия имени цепи функции пина по pin definition.
 - Пользовательские правила в текстовом файле (`assert`).
 - Семантический diff двух netlist-ов.
 - Добавление дорожек, переходных отверстий и регионов из JSON.
@@ -103,6 +106,14 @@ export PRJ=/path/to/project.PrjPcb
 ./altium-bridge check "$PRJ" --only voltage,nominals
 ./altium-bridge check "$PRJ" --assert examples/combi-bioler.asserts
 
+# Напряжения/домены в netlist + внешняя карта рельсов и pinout SOM
+./altium-bridge pinout import som-pin.csv -o som-pinout.json
+./altium-bridge netlist "$PRJ" --with-voltages --with-domains \
+  --rail-map examples/review-config.example.json
+./altium-bridge check "$PRJ" --rail-map examples/review-config.example.json \
+  --only rail_islands,voltage_domains,vccio_select,dnp_backfeed,connector_identity,pin_function
+./altium-bridge check "$PRJ" --rail-map examples/review-config.example.json --format md
+
 # Проверка зазоров
 ./altium-bridge check-clearance --prj "$PRJ"
 
@@ -187,6 +198,7 @@ altium-bridge               # лаунчер CLI
   автотрассировщику.
 - [docs/TEXT-REPRESENTATION.md](docs/TEXT-REPRESENTATION.md) — зачем нужен
   текстовый netlist и как работает семантический diff.
+- [rules.md](rules.md) — постоянные критерии проверки электрических схем.
 
 ## Лицензия
 

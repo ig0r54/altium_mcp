@@ -30,7 +30,8 @@
 | `classes` | Классы цепей/компонентов и differential pairs |
 | `rules` | Правила проектирования платы в мм |
 | `notes` | Свободный текст и заметки со схемы |
-| `check` | Встроенные проверки проекта |
+| `check` | Встроенные проверки проекта, включая домены и rail islands |
+| `pinout` | Импорт pin definition SOM/SoC (CSV/XLSX) в JSON |
 | `assert` | Пользовательские правила из текстового файла |
 | `check-clearance` | Проверка зазоров между медью |
 | `edit-pcb` | Добавить дорожки, vias и регионы из JSON |
@@ -89,6 +90,15 @@ net labels и supply-правилах.
 - `--no-enrich` — не добавлять power-port/label/supply-аннотации.
 - `--format json|text` — JSON (по умолчанию) или компактный текст.
 - `--no-components` — не добавлять блок компонентов в текстовый формат.
+- `--with-voltages` — добавить `nominal_v`, `min_v`, `max_v`,
+  `voltage_basis`, `voltage_confidence`, `voltage_evidence`, `source[]`,
+  `loads[]`, `net_flags[]`.
+- `--with-domains` — добавить `domain` (`io_3v3`, `io_1v8`,
+  `io_vccio_sd_s0`, `analog`, ...).
+- `--rail-map FILE` / `--config FILE` — внешняя карта рельсов/доменов
+  (JSON, TOML или YAML при установленном PyYAML).
+- `--pinout FILE` — pin definition SOM (CSV/XLSX/JSON); переопределяет
+  `som.pinout` из конфига.
 
 JSON-ответ содержит:
 
@@ -98,10 +108,18 @@ JSON-ответ содержит:
 - для каждой цепи: `name`, `auto_named`, `terminal_count`,
   `pins_by_designator`, `sheet_count`, `sheets`, `is_cross_sheet`,
   `terminals`, `power_port_styles`, `labels`, `is_power_rail`, `is_ground`,
-  `supply_rule`, `has_net_label`.
+  `supply_rule`, `has_net_label`;
+- при `--with-voltages/--with-domains`: `nominal_v`, `min_v`, `max_v`,
+  `voltage_basis`, `voltage_confidence`, `voltage_evidence`, `domain`,
+  `source`, `loads`, `net_flags`;
+- верхнеуровневый `rail_map[]` с provenance каждого силового рельса.
+
+`voltage_basis` принимает значения `config`, `supply_rule`, `som_pinout`,
+`som_mixed`, `rail_name`, `acdc_drain`, `unknown`. Если напряжение нельзя
+доказать, `nominal_v` остаётся `null`, а `voltage_basis` — `unknown`.
 
 `--format text` печатает компактный SKiDL-подобный документ: имя цепи и
-список выводов `R9.1`, `C4.2` и т.п. Это удобно для LLM и diff.
+список выводов `R9.1`, `C4.2` и т.п., а также `V=`, `vsrc=` и `domain=`.
 
 ---
 
@@ -257,7 +275,12 @@ JSON-ответ содержит:
 
 - `prj` — путь к `.PrjPcb`.
 - `--only LIST` — список проверок через запятую:
-  `nominals`, `voltage`, `unconnected`.
+  `nominals`, `voltage`, `unconnected`, `rail_islands`,
+  `voltage_domains`, `vccio_select`, `dnp_backfeed`,
+  `connector_identity`, `pin_function`.
+- `--rail-map FILE` / `--config FILE` — карта рельсов/доменов и путь к pinout.
+- `--pinout FILE` — pin definition SOM (CSV/XLSX/JSON).
+- `--format json|md` — JSON (по умолчанию) или Markdown-отчёт.
 - `--assert FILE` — добавить assert-файл (можно повторять).
 
 Встроенные проверки:
@@ -270,13 +293,43 @@ JSON-ответ содержит:
   (`n VAC * 1.414`).
 - **unconnected** — установленные компоненты без цепей и power-выводы
   без цепи.
+- **rail_islands** — почти-дубли имён силовых цепей, где у одной есть
+  только источник, а у другой только нагрузки (`3V3_XCO1` /
+  `3V3_XCO_1`).
+- **voltage_domains** — домен пина SOM против питания приёмника; умеет
+  проходить через последовательные резисторы и различать стороны
+  level shifter.
+- **vccio_select** — `VCCIO*_CTRL/*_SEL`: дефолт при NC/floating и
+  наличие драйвера.
+- **dnp_backfeed** — DNP-резистор между высоким рельсом и низковольтной
+  EN/IO-цепью.
+- **connector_identity** — pin count символа против pin definition и
+  единый sheet для SOM-разъёмов.
+- **pin_function** — имя цепи (`PERST`, `CLKREQ`, `CAN`, ...) против
+  назначенной/альтернативных функций пина.
 
 Ответ:
 
 - `checks[]`, `counts {error, warning, info}`, `findings[]`;
-- находка: `severity`, `check`, `designator`, `message`, `evidence`.
+- находка: `severity`, `check`, `designator`, `message`, `evidence`;
+- в `evidence` для новых проверок есть `rule_id` (`VOLT-02`, `DOM-01`,
+  `DOM-03`, `DNP-01`, `CONN-07`, `CONN-08`) и, где нужно, `status: verify`.
 
 Код возврата `1`, если есть хотя бы одна находка `error`.
+
+---
+
+## pinout
+
+Импортирует pin definition SOM/SoC в компактный JSON, который читают
+`netlist --pinout` и `check --pinout`.
+
+```bash
+./altium-bridge pinout import "iCORE-3588Q Pin Definition.csv" -o som-pinout.json
+```
+
+CSV читается через `csv.reader(delimiter=';')` и поддерживает многострочные
+alt-функции. XLSX требует `openpyxl`; без него используйте CSV.
 
 ---
 

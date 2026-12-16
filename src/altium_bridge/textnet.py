@@ -33,10 +33,11 @@ def _sheet_short(name: Any) -> str:
 
 def _net_attrs(net: dict[str, Any]) -> list[str]:
     attrs: list[str] = []
-    volts = None
+    volts = net.get("nominal_v")
     supply = net.get("supply_rule") or {}
     if isinstance(supply, dict):
-        volts = supply.get("voltage")
+        if volts is None:
+            volts = supply.get("voltage")
         if supply.get("supply_net"):
             attrs.append(f"supply={supply['supply_net']}")
     if net.get("is_ground"):
@@ -45,6 +46,10 @@ def _net_attrs(net: dict[str, Any]) -> list[str]:
         attrs.append("rail")
     if volts:
         attrs.append(f"V={volts}")
+    if net.get("voltage_basis"):
+        attrs.append(f"vsrc={net.get('voltage_basis')}")
+    if net.get("domain") and net.get("domain") != "unknown":
+        attrs.append(f"domain={net.get('domain')}")
     if net.get("auto_named"):
         attrs.append("auto")
     if net.get("is_cross_sheet"):

@@ -36,7 +36,7 @@ _MODELED_ROOT_STREAMS = (
     "HarnessConnectionPointConnector",
 )
 _ADDITIONAL_RECORD_IDS = frozenset({138, 215, 216, 217, 218, 220, 221, 225})
-_OBJECT_DEFINITION_RECORD_IDS = frozenset({7, 13, 129})
+_OBJECT_DEFINITION_RECORD_IDS = frozenset({7, 8, 13, 129})
 
 SchDocContainerError = SchLibContainerError
 _SchDocBudget = _SchLibBudget
@@ -176,9 +176,10 @@ def _validate_stream_record_families(
                 record_index=index,
             )
     _validate_allowed_record_ids(additional, "Additional", _ADDITIONAL_RECORD_IDS)
-    _validate_allowed_record_ids(
-        definitions, "ObjectDefinitions", _OBJECT_DEFINITION_RECORD_IDS
-    )
+    # ObjectDefinitions is an embedded SchLib warehouse and may legitimately
+    # contain any schematic/library record, so only the shape is validated.
+    for index, record in enumerate(definitions):
+        _record_id(record, "ObjectDefinitions", index)
 
 
 def _validate_allowed_record_ids(

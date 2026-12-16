@@ -266,6 +266,16 @@ def serialize_net_dict(net: dict[str, Any]) -> dict[str, Any]:
         "is_ground",
         "supply_rule",
         "has_net_label",
+        "nominal_v",
+        "min_v",
+        "max_v",
+        "voltage_basis",
+        "voltage_confidence",
+        "voltage_evidence",
+        "domain",
+        "net_flags",
+        "source",
+        "loads",
     ):
         if key in net:
             out[key] = net[key]

@@ -12,11 +12,12 @@ Commands:
     classes     PCB net/component/pad classes.
     rules       PCB design rules in mm (clearance, width, via, supply nets...).
     notes       Free-text notes and labels from the schematic sheets.
-    check       Design checks (nominals, voltage ratings, unconnected).
+    check       Design checks (nominals, voltage, rails, domains, pinout).
     assert      Evaluate user assertion files against the design.
     check-clearance  Flag copper-to-copper clearance violations.
     edit-pcb    Apply a JSON route spec (tracks/vias/regions) and save.
     render      Render schematic or PCB to SVG (for visual inspection).
+    pinout      Import SOM/SoC pin definitions to JSON.
     diff        Semantic netlist diff between two projects/boards.
 """
 
@@ -32,8 +33,12 @@ from . import analysis as analysis_mod
 from . import asserts as asserts_mod
 from . import drc as drc_mod
 from . import enrich as enrich_mod
+from . import netchecks as netchecks_mod
+from . import netmeta as netmeta_mod
 from . import serialize as ser
 from . import textnet as textnet_mod
+from .config import ConfigError, load_config
+from .pinout import PinoutError, load_pinout, save_pinout
 from .units import MIL_PER_MM, mils_to_mm
 
 
@@ -105,6 +110,10 @@ def build_netlist(
     net: str | None = None,
     designator: str | None = None,
     no_enrich: bool = False,
+    with_voltages: bool = False,
+    with_domains: bool = False,
+    config: Any = None,
+    pinout: Any = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Build the netlist payload + component list for one loaded design.
 
@@ -113,12 +122,23 @@ def build_netlist(
     raw = design.to_netlist().to_json()
     meta = _load_sch_meta(design)
     supply = _supply_rules(design)
+    components = design.to_json().get("components") or []
+
+    net_meta: dict[str, Any] = {}
+    if with_voltages or with_domains:
+        net_meta = netmeta_mod.build_net_metadata(
+            design, config, pinout, netlist=raw, components=components
+        )
 
     nets: list[dict[str, Any]] = []
     for entry in raw.get("nets") or []:
         if not no_enrich:
             entry = enrich_mod.annotate_net(entry, meta, supply)
-        nets.append(ser.serialize_net_dict(entry))
+        serialized = ser.serialize_net_dict(entry)
+        info = net_meta.get(str(serialized.get("name")))
+        if info is not None:
+            serialized = netmeta_mod.annotate_net_dict(serialized, info)
+        nets.append(serialized)
 
     query = (net or "").strip().lower()
     if query:
@@ -153,17 +173,29 @@ def build_netlist(
         payload["ground_nets"] = sorted(
             str(n["name"]) for n in nets if n.get("is_ground")
         )
-    components = design.to_json().get("components") or []
+    if net_meta:
+        payload["rail_map"] = [
+            info.to_dict()
+            for info in sorted(net_meta.values(), key=lambda m: m.name)
+            if info.is_power_rail and not info.is_ground
+        ]
     return payload, components
 
 
 def cmd_netlist(args: argparse.Namespace) -> int:
     design = _load_design(Path(args.prj))
+    config = load_config(getattr(args, "config", None))
+    pinout_path = getattr(args, "pinout", None) or config.pinout_path()
+    pinout = load_pinout(pinout_path) if pinout_path else None
     payload, components = build_netlist(
         design,
         net=args.net,
         designator=args.designator,
         no_enrich=args.no_enrich,
+        with_voltages=getattr(args, "with_voltages", False),
+        with_domains=getattr(args, "with_domains", False),
+        config=config,
+        pinout=pinout,
     )
     payload["source"] = str(args.prj)
 
@@ -499,13 +531,69 @@ def cmd_notes(args: argparse.Namespace) -> int:
     return 0
 
 
+def _render_markdown(report: dict[str, Any]) -> str:
+    counts = report.get("counts") or {}
+    lines = [
+        "# Schematic review report",
+        "",
+        f"Source: {report.get('source', '')}",
+        "",
+        "| Severity | Count |",
+        "|---|---:|",
+    ]
+    for sev in ("error", "warning", "info"):
+        lines.append(f"| {sev} | {counts.get(sev, 0)} |")
+    lines.append("")
+    findings = report.get("findings") or []
+    for sev in ("error", "warning", "info"):
+        group = [f for f in findings if ("warning" if f.get("severity") == "warn" else f.get("severity")) == sev]
+        if not group:
+            continue
+        lines.append(f"## {sev.title()} ({len(group)})")
+        lines.append("")
+        for f in group:
+            loc = f.get("designator") or "-"
+            rule = (f.get("evidence") or {}).get("rule_id") or f.get("check")
+            lines.append(f"- **{rule}** {f.get('check')} {loc}: {f.get('message')}")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     design = _load_design(Path(args.prj))
+    config = load_config(getattr(args, "config", None))
+    pinout_path = getattr(args, "pinout", None) or config.pinout_path()
+    pinout = load_pinout(pinout_path) if pinout_path else None
+
     only = None
     if args.only:
         only = [c.strip() for c in args.only.split(",") if c.strip()]
-    report = analysis_mod.run_checks(design, only)
-    report["source"] = str(args.prj)
+
+    base_names = set(analysis_mod.CHECKS)
+    net_names = set(netchecks_mod.NET_CHECKS)
+    if only is None:
+        base_selected = sorted(base_names)
+        net_selected = [
+            name for name in net_names
+            if pinout is not None or name not in netchecks_mod._PINOUT_REQUIRED
+        ]
+    else:
+        base_selected = [name for name in only if name in base_names]
+        net_selected = [name for name in only if name in net_names]
+        unknown = [name for name in only if name not in base_names and name not in net_names]
+    report = analysis_mod.run_checks(design, base_selected) if base_selected else {
+        "checks": [], "counts": {"error": 0, "warning": 0, "info": 0}, "findings": []
+    }
+    if only is not None:
+        for name in unknown:
+            report["findings"].append(
+                {"severity": "info", "check": "unknown_check", "designator": None,
+                 "message": f"no such check: {name}"}
+            )
+    if net_selected:
+        net_result = netchecks_mod.run_net_checks(design, config, pinout, net_selected)
+        report["findings"].extend(f.to_dict() for f in net_result["findings"])
+        report["checks"] = list(report.get("checks") or []) + list(net_result["checks"])
 
     assert_files = list(getattr(args, "asserts", None) or [])
     if assert_files:
@@ -513,15 +601,19 @@ def cmd_check(args: argparse.Namespace) -> int:
         report["findings"].extend(assert_findings)
         report["checks"] = list(report["checks"]) + ["assert"]
         report["assert_files"] = assert_files
-        order = {"error": 0, "warning": 1, "warn": 1, "info": 2}
-        report["findings"].sort(
-            key=lambda f: (order.get(f.get("severity"), 3), str(f.get("designator") or ""))
-        )
-        report["counts"] = _severity_counts(report["findings"])
 
-    _emit(report, ok=report["counts"].get("error", 0) == 0)
+    order = {"error": 0, "warning": 1, "warn": 1, "info": 2}
+    report["findings"].sort(
+        key=lambda f: (order.get(f.get("severity"), 3), str(f.get("designator") or ""))
+    )
+    report["counts"] = _severity_counts(report["findings"])
+    report["source"] = str(args.prj)
+
+    if (getattr(args, "format", "json") or "json") == "md":
+        sys.stdout.write(_render_markdown(report) + "\n")
+    else:
+        _emit(report, ok=report["counts"].get("error", 0) == 0)
     return 0 if report["counts"].get("error", 0) == 0 else 1
-
 
 def _severity_counts(findings: list[dict[str, Any]]) -> dict[str, int]:
     counts = {"error": 0, "warning": 0, "info": 0}
@@ -637,6 +729,25 @@ def cmd_diff(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pinout(args: argparse.Namespace) -> int:
+    action = getattr(args, "action", None)
+    if action != "import":
+        _emit({"error": f"unsupported pinout action: {action}"}, ok=False)
+        return 1
+    pinout = load_pinout(args.source)
+    save_pinout(pinout, args.output)
+    _emit(
+        {
+            "source": args.source,
+            "output": args.output,
+            "connectors": {
+                name: pinout.pin_count(name) for name in sorted(pinout.connectors)
+            },
+        }
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="altium-bridge", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -650,6 +761,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--net", help="Filter nets by substring")
     p.add_argument("--designator", help="Show only nets that touch this designator")
     p.add_argument("--no-enrich", action="store_true", help="Skip power-port/label/supply annotation")
+    p.add_argument("--with-voltages", action="store_true",
+                   help="Annotate nets with voltage provenance and source/load hints")
+    p.add_argument("--with-domains", action="store_true",
+                   help="Annotate nets with IO/power domains (requires pinout/config)")
+    p.add_argument("--rail-map", "--config", dest="config", metavar="FILE",
+                   help="Review config (JSON/TOML/YAML) with rails and SOM pinout")
+    p.add_argument("--pinout", metavar="FILE", help="SOM pin definition (CSV/XLSX/JSON)")
     p.add_argument("--format", choices=["json", "text"], default="json",
                    help="Output: json (default) or compact text netlist")
     p.add_argument("--no-components", action="store_true",
@@ -689,9 +807,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--raw", action="store_true", help="Also dump title-block text strings")
     p.set_defaults(func=cmd_notes)
 
-    p = sub.add_parser("check", help="Design checks: nominals, voltage, unconnected")
+    p = sub.add_parser("check", help="Design checks: nominals, voltage, rails, domains")
     p.add_argument("prj", help="Path to .PrjPcb")
-    p.add_argument("--only", help="Comma-separated checks (nominals,voltage,unconnected)")
+    p.add_argument("--only", help=(
+        "Comma-separated checks (nominals,voltage,unconnected,rail_islands,"
+        "voltage_domains,vccio_select,dnp_backfeed,connector_identity,pin_function)"
+    ))
+    p.add_argument("--rail-map", "--config", dest="config", metavar="FILE",
+                   help="Review config (JSON/TOML/YAML) with rails/budget/SOM pinout")
+    p.add_argument("--pinout", metavar="FILE",
+                   help="SOM pin definition (CSV/XLSX/JSON); overrides config som.pinout")
+    p.add_argument("--format", choices=["json", "md"], default="json",
+                   help="Report format (default: json)")
     p.add_argument("--assert", dest="asserts", action="append", metavar="FILE",
                    help="Also evaluate an assertion file (repeatable)")
     p.set_defaults(func=cmd_check)
@@ -726,6 +853,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("files", nargs="*", help="Assertion file(s)")
     p.add_argument("--stdin", action="store_true", help="Also read rules from stdin")
     p.set_defaults(func=cmd_assert)
+
+    p = sub.add_parser("pinout", help="Import SOM/SoC pin definitions to JSON")
+    pin_sub = p.add_subparsers(dest="action", required=True)
+    imp = pin_sub.add_parser("import", help="Convert CSV/XLSX pin definition to altium-pinout JSON")
+    imp.add_argument("source", help="Input .csv/.xlsx/.json pin definition")
+    imp.add_argument("--output", "-o", required=True, help="Output JSON path")
+    imp.set_defaults(func=cmd_pinout)
 
     p = sub.add_parser("diff", help="Semantic netlist diff between two projects")
     p.add_argument("prj", help="Path to .PrjPcb (side A)")
