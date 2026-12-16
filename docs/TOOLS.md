@@ -30,6 +30,7 @@
 | `classes` | Классы цепей/компонентов и differential pairs |
 | `rules` | Правила проектирования платы в мм |
 | `notes` | Свободный текст и заметки со схемы |
+| `variants` | Список вариантов монтажа и DNP-обозначений |
 | `check` | Встроенные проверки проекта, включая домены и rail islands |
 | `pinout` | Импорт pin definition SOM/SoC (CSV/XLSX) в JSON |
 | `assert` | Пользовательские правила из текстового файла |
@@ -99,6 +100,8 @@ net labels и supply-правилах.
   (JSON, TOML или YAML при установленном PyYAML).
 - `--pinout FILE` — pin definition SOM (CSV/XLSX/JSON); переопределяет
   `som.pinout` из конфига.
+- `--variant NAME` — применить вариант монтажа (по умолчанию текущий из
+  `[Design] CurrentVariant`).
 
 JSON-ответ содержит:
 
@@ -125,6 +128,7 @@ JSON-ответ содержит:
 
 ## read-sch
 
+
 Показывает компоненты схемы (BOM-подобное представление).
 
 ```bash
@@ -137,6 +141,7 @@ JSON-ответ содержит:
 - `prj` — путь к `.PrjPcb`.
 - `--designator D` — только один компонент.
 - `--pins` — добавить выводы: имя, электрический тип, цепь, unit.
+- `--variant NAME` — применить вариант монтажа при расчёте `dnp/fitted`.
 
 Ответ:
 
@@ -280,6 +285,7 @@ JSON-ответ содержит:
   `connector_identity`, `pin_function`.
 - `--rail-map FILE` / `--config FILE` — карта рельсов/доменов и путь к pinout.
 - `--pinout FILE` — pin definition SOM (CSV/XLSX/JSON).
+- `--variant NAME` — применить вариант монтажа.
 - `--format json|md` — JSON (по умолчанию) или Markdown-отчёт.
 - `--assert FILE` — добавить assert-файл (можно повторять).
 
@@ -316,6 +322,23 @@ JSON-ответ содержит:
   `DOM-03`, `DNP-01`, `CONN-07`, `CONN-08`) и, где нужно, `status: verify`.
 
 Код возврата `1`, если есть хотя бы одна находка `error`.
+
+---
+
+## variants
+
+Показывает варианты монтажа проекта и список компонентов с `Kind=1`
+(Not Fitted / DNP). Источник — секции `[ProjectVariantN]` в `.PrjPcb`;
+файл `.PrjPcbVariants` — это OLE-контейнер для служебных/символьных данных,
+а не список DNP.
+
+```bash
+./altium-bridge variants project.PrjPcb
+./altium-bridge netlist project.PrjPcb --variant default
+```
+
+Ответ: `current_variant`, `variants[]` с `name`, `is_current`, `dnp[]`,
+`dnp_count`, `variation_count`.
 
 ---
 
@@ -502,6 +525,8 @@ all comps : dnp == false
 - `--baseline FILE` — альтернатива `--against`.
 - `--net SUBSTRING` — ограничить diff цепями с подстрокой.
 - `--no-enrich` — без обогащения netlist.
+- `--variant NAME` — вариант для стороны A.
+- `--against-variant NAME` — вариант для стороны B.
 - `--format json|text` — JSON (по умолчанию) или текст.
 
 JSON-ответ:

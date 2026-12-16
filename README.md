@@ -20,6 +20,8 @@
 - Метаданные цепей: напряжение, provenance, домен, источник/нагрузки.
 - Проверки доменов SOM, `VCCIO`-select, DNP-обратного питания, island-цепей
   и соответствия имени цепи функции пина по pin definition.
+- Варианты монтажа Altium: `variants` и `--variant` (DNP/Not Fitted
+  применяются из `[ProjectVariantN]` в `.PrjPcb`).
 - Пользовательские правила в текстовом файле (`assert`).
 - Семантический diff двух netlist-ов.
 - Добавление дорожек, переходных отверстий и регионов из JSON.
@@ -105,6 +107,10 @@ export PRJ=/path/to/project.PrjPcb
 ./altium-bridge check "$PRJ"
 ./altium-bridge check "$PRJ" --only voltage,nominals
 ./altium-bridge check "$PRJ" --assert examples/combi-bioler.asserts
+
+# Варианты монтажа: какой вариант текущий и что в нём Not Fitted
+./altium-bridge variants "$PRJ"
+./altium-bridge netlist "$PRJ" --variant default --designator R190
 
 # Напряжения/домены в netlist + внешняя карта рельсов и pinout SOM
 ./altium-bridge pinout import som-pin.csv -o som-pinout.json

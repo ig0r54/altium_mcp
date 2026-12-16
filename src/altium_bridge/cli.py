@@ -53,10 +53,56 @@ def _fail(message: str, **extra: Any) -> int:
     return 1
 
 
-def _load_design(prj: Path):
+def _load_design(prj: Path, variant: str | None = None):
     from altium_monkey import AltiumDesign
 
-    return AltiumDesign.from_prjpcb(str(prj))
+    design = AltiumDesign.from_prjpcb(str(prj))
+    if variant:
+        _apply_variant(design, variant)
+    return design
+
+
+def _load_design_metadata(prj: Path):
+    from altium_monkey import AltiumDesign
+    from altium_monkey.altium_design import AltiumProjectLoadMode
+
+    return AltiumDesign.from_prjpcb(str(prj), load_mode=AltiumProjectLoadMode.METADATA_ONLY)
+
+
+def _apply_variant(design: Any, variant: str | None) -> None:
+    if not variant:
+        return
+    available = list(design.get_variants() or [])
+    if variant not in available:
+        matches = [name for name in available if name.lower() == variant.lower()]
+        if len(matches) != 1:
+            raise ValueError(
+                f"variant {variant!r} not found; available: {', '.join(available) or 'none'}"
+            )
+        variant = matches[0]
+    design.project.set_current_variant(variant)
+
+
+def cmd_variants(args: argparse.Namespace) -> int:
+    design = _load_design_metadata(Path(args.prj))
+    project = getattr(design, "project", None)
+    variants = dict(getattr(project, "variants", {}) or {}) if project else {}
+    current = project.get_current_variant() if project else None
+    items = []
+    for name, data in variants.items():
+        dnp = sorted(str(x) for x in (data.get("DNP") or []) if str(x))
+        items.append(
+            {
+                "name": name,
+                "is_current": name == current,
+                "dnp_count": len(dnp),
+                "dnp": dnp,
+                "variation_count": int(data.get("variation_count") or 0),
+                "parameter_count": int(data.get("parameter_count") or 0),
+            }
+        )
+    _emit({"source": str(args.prj), "current_variant": current, "variants": items})
+    return 0
 
 
 def _load_pcb(args: argparse.Namespace):
@@ -73,7 +119,7 @@ def _load_pcb(args: argparse.Namespace):
 
 
 def cmd_probe(args: argparse.Namespace) -> int:
-    design = _load_design(Path(args.prj))
+    design = _load_design(Path(args.prj), getattr(args, "variant", None))
     payload = design.to_json()
     summary = {
         "project": str(args.prj),
@@ -81,6 +127,8 @@ def cmd_probe(args: argparse.Namespace) -> int:
         "sheets": payload.get("sheets"),
         "component_count": len(payload.get("components") or []),
         "pcbdoc_paths": [str(p) for p in design.get_pcbdoc_paths()],
+        "current_variant": (payload.get("project") or {}).get("current_variant"),
+        "variants": payload.get("variants") or [],
     }
     _emit(summary)
     return 0
@@ -183,7 +231,7 @@ def build_netlist(
 
 
 def cmd_netlist(args: argparse.Namespace) -> int:
-    design = _load_design(Path(args.prj))
+    design = _load_design(Path(args.prj), getattr(args, "variant", None))
     config = load_config(getattr(args, "config", None))
     pinout_path = getattr(args, "pinout", None) or config.pinout_path()
     pinout = load_pinout(pinout_path) if pinout_path else None
@@ -276,7 +324,7 @@ def _component_parts(design: Any) -> dict[str, list[dict[str, Any]]]:
 
 
 def cmd_read_sch(args: argparse.Namespace) -> int:
-    design = _load_design(Path(args.prj))
+    design = _load_design(Path(args.prj), getattr(args, "variant", None))
     payload = design.to_json()
     components = payload.get("components") or []
     if args.designator:
@@ -303,6 +351,8 @@ def cmd_read_sch(args: argparse.Namespace) -> int:
             "source": str(args.prj),
             "sheet_count": len(payload.get("sheets") or []),
             "component_count": len(components),
+            "current_variant": (payload.get("project") or {}).get("current_variant"),
+            "variants": payload.get("variants") or [],
             "components": components,
         }
     )
@@ -560,7 +610,7 @@ def _render_markdown(report: dict[str, Any]) -> str:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    design = _load_design(Path(args.prj))
+    design = _load_design(Path(args.prj), getattr(args, "variant", None))
     config = load_config(getattr(args, "config", None))
     pinout_path = getattr(args, "pinout", None) or config.pinout_path()
     pinout = load_pinout(pinout_path) if pinout_path else None
@@ -667,7 +717,7 @@ def cmd_assert(args: argparse.Namespace) -> int:
 
 
 def cmd_diff(args: argparse.Namespace) -> int:
-    design_a = _load_design(Path(args.prj))
+    design_a = _load_design(Path(args.prj), getattr(args, "variant", None))
     build, comp_a = build_netlist(
         design_a,
         net=getattr(args, "net", None),
@@ -680,7 +730,7 @@ def cmd_diff(args: argparse.Namespace) -> int:
     other = args.against or args.baseline
     if not other:
         return _fail("diff needs --against or --baseline <path-to-.PrjPcb>")
-    design_b = _load_design(Path(other))
+    design_b = _load_design(Path(other), getattr(args, "against_variant", None))
     payload_b, comps_b = build_netlist(
         design_b, net=getattr(args, "net", None), no_enrich=args.no_enrich
     )
@@ -754,13 +804,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("probe", help="Load project and print a summary")
     p.add_argument("prj", help="Path to .PrjPcb")
+    p.add_argument("--variant", help="Project variant to apply (default: CurrentVariant)")
     p.set_defaults(func=cmd_probe)
+
+    p = sub.add_parser("variants", help="List project variants and DNP designators")
+    p.add_argument("prj", help="Path to .PrjPcb")
+    p.set_defaults(func=cmd_variants)
 
     p = sub.add_parser("netlist", help="Schematic netlist")
     p.add_argument("prj", help="Path to .PrjPcb")
     p.add_argument("--net", help="Filter nets by substring")
     p.add_argument("--designator", help="Show only nets that touch this designator")
     p.add_argument("--no-enrich", action="store_true", help="Skip power-port/label/supply annotation")
+    p.add_argument("--variant", help="Project variant to apply (default: CurrentVariant)")
     p.add_argument("--with-voltages", action="store_true",
                    help="Annotate nets with voltage provenance and source/load hints")
     p.add_argument("--with-domains", action="store_true",
@@ -778,6 +834,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("prj", help="Path to .PrjPcb")
     p.add_argument("--designator", help="Filter to a single component")
     p.add_argument("--pins", action="store_true", help="Include pin/electrical/net detail")
+    p.add_argument("--variant", help="Project variant to apply (default: CurrentVariant)")
     p.set_defaults(func=cmd_read_sch)
 
     p = sub.add_parser("read-pcb", help="PCB components/geometry")
@@ -817,6 +874,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Review config (JSON/TOML/YAML) with rails/budget/SOM pinout")
     p.add_argument("--pinout", metavar="FILE",
                    help="SOM pin definition (CSV/XLSX/JSON); overrides config som.pinout")
+    p.add_argument("--variant", help="Project variant to apply (default: CurrentVariant)")
     p.add_argument("--format", choices=["json", "md"], default="json",
                    help="Report format (default: json)")
     p.add_argument("--assert", dest="asserts", action="append", metavar="FILE",
@@ -867,6 +925,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--baseline", help="Path to .PrjPcb baseline (alternative to --against)")
     p.add_argument("--net", help="Restrict diff to nets matching this substring")
     p.add_argument("--no-enrich", action="store_true", help="Skip enrichment")
+    p.add_argument("--variant", help="Project variant for side A")
+    p.add_argument("--against-variant", help="Project variant for side B")
     p.add_argument("--format", choices=["json", "text"], default="json")
     p.set_defaults(func=cmd_diff)
 
