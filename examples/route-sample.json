@@ -1,0 +1,15 @@
+{
+  "_comment": "Minimal route spec for altium-bridge edit-pcb. All coordinates/sizes in millimetres.",
+  "tracks": [
+    {"start_mm": [25.4, 25.4], "end_mm": [76.2, 25.4], "width_mm": 0.25, "layer": "Top Layer", "net": "GND"},
+    {"start_mm": [76.2, 25.4], "end_mm": [76.2, 76.2], "width_mm": 0.25, "layer": "Top Layer", "net": "GND"}
+  ],
+  "vias": [
+    {"position_mm": [76.2, 76.2], "diameter_mm": 0.6, "hole_size_mm": 0.3, "net": "GND",
+     "layer_start": "Top Layer", "layer_end": "Bottom Layer"}
+  ],
+  "regions": [
+    {"outline_points_mm": [[127,127],[203.2,127],[203.2,203.2],[127,203.2]],
+     "layer": "Top Layer", "net": "GND", "kind": "copper"}
+  ]
+}

@@ -1,0 +1,40 @@
+# Assertion file for the combi-bioler test project (altium-bridge `assert`).
+#
+# Grammar:  [severity:] <subject> <selector> : <field> <op> <value>
+#   severity : error (default) | warn | info
+#   subject  : net | comp | all comps | all nets  ("*" glob allowed in selector)
+#   fields   : comp -> value, part_number, comment, voltage_rating, footprint,
+#                     fitted, dnp, net_voltage
+#              net  -> voltage, terminal_count, is_ground, is_power_rail,
+#                     auto_named, sheets, has_label
+#   ops      : == != > >= < <=  ~=  matches  is / is not
+#   value    : number, "16V", true/false, "string", or @field (same subject)
+#
+# Run standalone:  ./altium-bridge assert  <prj> examples/combi-bioler.asserts
+# Or fold into check: ./altium-bridge check <prj> --assert examples/combi-bioler.asserts
+# Or from stdin:    ./altium-bridge assert <prj> --stdin < my.asserts
+
+# --- power rails carry the nominal voltage they are named for --------------
+net "+5"  : voltage == 5
+net "3V3" : voltage == 3.3
+net "GND" : is_ground is true
+
+# --- the real bug this project has ----------------------------------------
+# Every rated part must survive the highest bus voltage among the nets it
+# touches. This flags C4 (470uF/16V sitting on the ~375V rectified DC bus).
+all comps : voltage_rating >= @net_voltage
+
+# --- value must be findable in the part number -----------------------------
+comp "R*" : value ~= @part_number
+comp "C*" : value ~= @part_number
+
+# --- DNP is intentional here; just surface it as info, not an error --------
+info: all comps : dnp == false
+
+# --- package spot-checks ---------------------------------------------------
+comp "U1"  : footprint matches "SOT33"
+comp "DD7" : footprint matches "SOT95"
+
+# --- guard against accidentally losing a diff pair -------------------------
+net "DIFF_P" : sheets >= 2
+net "DIFF_N" : sheets >= 2
